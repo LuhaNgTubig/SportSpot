@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#102d25" />
+  <title>SportSpot — Find your court. Play your game.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="announcement"><span class="pulse"></span> Serving Brgy. Ampayon, Butuan City <span class="announcement-note">· Verified listings when connected</span></div>
+  <header class="topbar">
+    <a class="brand" href="#" data-page="home" aria-label="SportSpot home"><span class="brand-mark">S</span><span>sport<span class="brand-accent">spot</span></span></a>
+    <nav class="main-nav" aria-label="Main navigation">
+      <button class="nav-link active" data-page="home">Find a court</button>
+      <button class="nav-link" data-page="my-bookings">My bookings</button>
+      <button class="nav-link" data-page="owner">Owner portal</button>
+    </nav>
+    <div class="header-actions">
+      <button class="btn btn-ghost btn-small" id="report-open">Report an issue</button>
+      <button class="avatar-btn" id="account-open" aria-label="Account">JD</button>
+      <button class="mobile-menu" id="mobile-menu" aria-label="Open navigation">☰</button>
+    </div>
+  </header>
+
+  <main id="app">
+    <section class="hero" id="home-hero">
+      <div class="hero-copy">
+        <div class="eyebrow"><span class="eyebrow-line"></span> YOUR NEXT GAME STARTS HERE</div>
+        <h1>Find your court.<br><em>Play your game.</em></h1>
+        <p>Discover sports courts around Ampayon, check real-time demo availability, and reserve your next game in a few clicks.</p>
+        <div class="hero-proof"><span class="proof-icon">✓</span> Easy booking <span class="proof-dot">·</span> Clear rates <span class="proof-dot">·</span> No double-booking in this demo</div>
+      </div>
+      <div class="hero-art" aria-label="Illustration of a sports court">
+        <div class="art-sun"></div><div class="art-court"><div class="court-line center"></div><div class="court-line left"></div><div class="court-line right"></div><div class="court-net"></div></div>
+        <div class="art-tag"><span class="tag-dot"></span><span><b>Game on?</b><small>Your court is waiting.</small></span></div>
+        <div class="art-ball">●</div>
+      </div>
+    </section>
+
+    <section class="search-panel" aria-label="Find courts">
+      <div class="search-intro"><span class="search-icon">⌕</span><div><b>Find your playing spot</b><small>Search by court, sport, or location</small></div></div>
+      <label class="search-field"><span>⌕</span><input id="search-input" type="search" placeholder="Try “pickleball” or “Ampayon”" /></label>
+      <label class="select-field"><span>SPORT</span><select id="sport-filter"><option value="all">All sports</option><option>Basketball</option><option>Badminton</option><option>Pickleball</option><option>Volleyball</option></select></label>
+      <button class="btn btn-primary" id="search-button">Find courts <span>→</span></button>
+    </section>
+
+    <section class="content-section" id="browse-section">
+      <div class="section-heading">
+        <div><div class="eyebrow dark"><span class="eyebrow-line"></span> EXPLORE LOCAL COURTS</div><h2>Courts worth showing up for<span class="green-period">.</span></h2><p class="muted">Browse the available demo listings and find the right space for your game.</p></div>
+        <div class="result-count" id="result-count">3 courts <span>in Ampayon</span></div>
+      </div>
+      <div class="filter-row">
+        <div class="chips" id="quick-filters"><button class="chip selected" data-filter="all">All courts</button><button class="chip" data-filter="Basketball">Basketball</button><button class="chip" data-filter="Badminton">Badminton</button><button class="chip" data-filter="Pickleball">Pickleball</button><button class="chip" data-filter="Volleyball">Volleyball</button></div>
+        <select id="sort-filter" class="sort-select" aria-label="Sort courts"><option value="recommended">Recommended</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option></select>
+      </div>
+      <div class="court-grid" id="court-grid"></div>
+      <div class="empty-state hidden" id="empty-state"><div class="empty-icon">⌕</div><h3>No courts found</h3><p>Try another sport or search term.</p><button class="btn btn-outline" id="clear-filters">Clear filters</button></div>
+    </section>
+
+    <section class="trust-strip"><div><span class="trust-icon">⌖</span><b>Local discovery</b><small>Courts around Ampayon</small></div><div><span class="trust-icon">◷</span><b>Know before you go</b><small>Hours, rates & availability</small></div><div><span class="trust-icon">✓</span><b>Simple reservations</b><small>Review before confirming</small></div></section>
+
+    <section class="bottom-cta"><div><div class="eyebrow"><span class="eyebrow-line"></span> OWN A SPORTS COURT?</div><h2>Put your court on the map.</h2><p>Keep your court details, rates, schedules, and reservations organized.</p></div><button class="btn btn-light" data-page="owner">Go to owner portal <span>→</span></button></section>
+  </main>
+
+  <footer><a class="brand footer-brand" href="#" data-page="home"><span class="brand-mark">S</span><span>sport<span class="brand-accent">spot</span></span></a><span>© 2026 SportSpot · Student project prototype</span><span>Built for the Ampayon community</span></footer>
+
+  <div class="toast-region" id="toast-region" aria-live="polite"></div>
+
+  <!-- Shared modal -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <button class="modal-close" id="modal-close" aria-label="Close">×</button>
+      <div id="modal-content"></div>
+    </section>
+  </div>
+
+  <script src="config.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="backend.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
