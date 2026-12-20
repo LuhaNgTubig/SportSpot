@@ -1,92 +1,88 @@
-# SportSpot — Supabase-connected booking build
+# SportSpot — Supabase-connected booking site
 
-This package keeps the original SportSpot interface and adds a production-backend integration path. The online path uses Supabase Auth + Postgres/RLS, Google and Facebook OAuth, database-side booking validation, and an Edge Function for Resend email and Twilio SMS.
+Static site (HTML/CSS/JS) + Supabase (Auth, Postgres with Row Level Security, optional Edge Function for email/SMS).
 
-## What is implemented in this build
+## How booking works now
 
-- **Shared database:** Supabase tables for profiles, courts, weekly court hours, and bookings.
-- **Player/owner accounts:** Supabase-managed sessions; profiles are created automatically; the Owner Portal checks the server-managed role. Players see their own bookings; owners see bookings for their own courts.
-- **Google/Facebook login:** OAuth calls are wired in the account modal. Provider setup and callback URLs are required before sign-in works.
-- **Booking conflict prevention:** a Postgres exclusion constraint rejects overlapping active reservations, and `create_booking()` validates authentication, date, consecutive 30-minute slots, verified court status, and operating hours inside the database transaction.
-- **Availability:** only active, administrator-verified courts appear publicly. Day-specific `court_hours` are used when supplied; otherwise the court's base opening/closing times apply. Occupied slots are returned without revealing other players' details.
-- **Owner listings:** owners can submit and edit their court records. New listings start `pending` and inactive. An administrator must verify and publish them; owners cannot self-verify.
-- **Notifications:** Edge Function sends email through Resend and SMS through Twilio when called by a configured database webhook. A phone number can be saved in the signed-in account modal using E.164 format (for example, +639XXXXXXXXX).
+1. A signed-in player picks a court, date and 30-minute slots and **sends a booking request** (`pending`). Slots stay open to everyone.
+2. The court owner opens **Owner portal → Reservations** and presses **Confirm** or **Decline**.
+3. **Confirm** closes those slots for everyone automatically, and any other *pending* request overlapping that time is declined. The database also refuses two overlapping confirmed bookings (exclusion constraint), even if two clicks happen at once.
+4. Cancelling a confirmed booking (player or owner) reopens its slots.
 
-**Not yet production-ready:** the application has not been connected to your actual Supabase project or provider accounts, and the deployment/credentials have not been tested. Online owner tools are scoped to authenticated accounts, but the admin verification workflow is performed through Supabase SQL/dashboard rather than a dedicated admin screen. Payments, refunds, dispute workflows, and production monitoring are not included. Do not treat demo sample court listings as real businesses or accept real money until your team has validated the deployment.
+Booking form rules (enforced in the browser **and** again in the database):
+- **Email** is filled from the account the player signed in with and locked. If the account has no email (e.g. some Facebook logins) the player types one in the format `example@example.com`.
+- **Mobile number**: pick the country, then type the number. Only valid mobile formats for that country and digit count are accepted and stored as `+<country code><number>`. Supported: Philippines, Australia, China, France, Germany, Hong Kong, India, Indonesia, Italy, Japan, Malaysia, New Zealand, Saudi Arabia, Singapore, South Korea, Spain, Taiwan, Thailand, UAE, United Kingdom, United States/Canada, Vietnam. To add a country, edit `validation.js` **and** the list in `is_valid_phone()` in `supabase/schema.sql`.
 
-## 1. Create and configure Supabase
+## Files
 
-1. Create a project at [Supabase](https://supabase.com/).
-2. Open **SQL Editor** and run the complete `supabase/schema.sql` file.
-3. In **Project Settings → API**, copy the Project URL and the publishable/anon key.
-4. Copy `config.example.js` to `config.js`, then fill `supabaseUrl` and `supabaseAnonKey`. `config.js` is gitignored. Never put a `service_role` key in browser code.
-5. Serve this folder through HTTPS (for local development, VS Code Live Server on localhost is fine). OAuth redirects require the exact deployed domain to be added to Supabase Auth's URL configuration.
+```
+index.html  styles.css  app.js  backend.js  validation.js  config.js  config.example.js
+supabase/schema.sql                                   run once on a NEW project
+supabase/config.toml
+supabase/functions/send-booking-notification/index.ts optional email + SMS
+```
+`supabase.js` from the old package was removed: it created a second Supabase client with a wrong URL (`…/rest/v1/`) and was not used by the app.
 
-## 2. Enable Google and Facebook sign-in
+## 1. Database
 
-In Supabase **Authentication → Providers**, enable Google and Facebook and enter the OAuth client ID/secret obtained from each provider's developer console. Add the Supabase callback URL shown on each provider settings page to that provider's allowed redirect/callback URLs. Add your local and production site URLs to **Authentication → URL Configuration → Redirect URLs**. The front end requests the `google` and `facebook` providers by their Supabase provider names.
+Run all of `supabase/schema.sql` in **SQL Editor** (already applied to project `qbwbywhomcjmdliwuacg`). It is written for a fresh project; it does not upgrade the older v1 schema.
 
-## 3. Set up player and court-owner roles
+## 2. Website configuration
 
-New OAuth users are created as `player`. An administrator must verify a court-owner's identity outside the website and promote their profile. Run this in the Supabase SQL Editor, replacing the email:
+`config.js` holds the project URL and the **publishable** key. Both are public by design (Row Level Security protects the data). Never put a `service_role`/secret key in it. **Commit `config.js`** so GitHub Pages serves it.
+
+## 3. Supabase dashboard settings (cannot be done from code)
+
+- **Authentication → URL Configuration**
+  - Site URL: `https://luhangtubig.github.io/SportSpot/`
+  - Redirect URLs: `https://luhangtubig.github.io/SportSpot/**` and, for local testing, `http://localhost:5500/**` (adjust to your Live Server port).
+- **Authentication → Providers**: Email is on by default. Keep *Confirm email* on. Enable **Google** and/or **Facebook** only after adding their client ID/secret; add the callback URL Supabase shows to each provider.
+- **Authentication → Password**: set minimum length to 8 or more.
+- **Authentication → SMTP**: Supabase's built-in email sender is limited to a few emails per hour. Before going public, set a custom SMTP provider (for example Resend) or sign-up and reset emails will be rate-limited.
+
+## 4. First owner and publishing courts
+
+New accounts are `player`. After the owner signs up, promote them (SQL Editor):
 
 ```sql
-update public.profiles p
-set role = 'owner'
-from auth.users u
-where p.id = u.id and lower(u.email) = lower('verified-owner@example.com');
+update public.profiles p set role = 'owner'
+from auth.users u where p.id = u.id and lower(u.email) = lower('owner@example.com');
 ```
-
-Owners can submit court listings from the Owner Portal. Listings are saved as `pending` and inactive, and will not appear to players until an administrator verifies them. After checking the business, ownership, location, rate, and operating schedule, an administrator can publish a listing:
+Owners add courts in **Owner portal → Add court**. A new listing is `pending` and invisible to players until you publish it:
 
 ```sql
-update public.courts
-set verification_status = 'verified', is_active = true
-where id = 'COURT_UUID_HERE';
+update public.courts set verification_status = 'verified', is_active = true where id = 'COURT_UUID';
 ```
-
-To reject or unpublish a listing, update its verification status or set `is_active=false` as an administrator. Owners cannot modify those two approval fields.
-
-For date-specific opening hours, insert one row per weekday (Postgres weekday: Sunday=0 through Saturday=6):
-
+Optional per-weekday hours (Sunday = 0 … Saturday = 6):
 ```sql
 insert into public.court_hours(court_id, weekday, opens_at, closes_at, is_closed)
-values ('COURT_UUID_HERE', 1, '07:00', '21:00', false)
-on conflict (court_id, weekday) do update
-set opens_at=excluded.opens_at, closes_at=excluded.closes_at, is_closed=excluded.is_closed;
+values ('COURT_UUID', 1, '07:00', '21:00', false)
+on conflict (court_id, weekday) do update set opens_at = excluded.opens_at, closes_at = excluded.closes_at, is_closed = excluded.is_closed;
 ```
+The public list is empty until at least one court is verified.
 
-## 4. Configure email and SMS notifications
-
-1. Deploy the Edge Function with the Supabase CLI:
+## 5. Optional email + SMS notifications
 
 ```bash
-supabase functions deploy send-booking-notification --no-verify-jwt
-```
-
-2. Set function secrets (never commit these):
-
-```bash
-supabase secrets set BOOKING_WEBHOOK_SECRET='generate-a-long-random-secret' \
+supabase functions deploy send-booking-notification --no-verify-jwt --project-ref qbwbywhomcjmdliwuacg
+supabase secrets set BOOKING_WEBHOOK_SECRET='long-random-string' \
   RESEND_API_KEY='re_...' EMAIL_FROM='SportSpot <bookings@your-verified-domain.com>' \
   TWILIO_ACCOUNT_SID='AC...' TWILIO_AUTH_TOKEN='...' TWILIO_FROM_NUMBER='+1...'
 ```
+In **Database → Webhooks** create a webhook on `public.bookings` for **INSERT and UPDATE** that calls the function URL with header `x-webhook-secret: <same secret>`. It notifies the player (request received / confirmed / declined / cancelled) and the owner (new request / cancelled). In Twilio, restrict geo-permissions to the countries you serve to avoid SMS abuse. Without these secrets the function reports each channel as "not configured" and sends nothing.
 
-3. In Supabase **Database → Webhooks**, create an `INSERT` webhook for `public.bookings`, pointing to the deployed `send-booking-notification` Edge Function URL. Add a custom header `x-webhook-secret` with the same random secret. Supabase's webhook authorization/API-key setup should also be configured according to your project policy.
-4. Verify your sender domain with Resend. Configure Twilio for the countries and recipient numbers you intend to message; SMS delivery to Philippine mobile numbers depends on your Twilio account, sender, and destination-country permissions. Save player phone numbers in E.164 format.
-5. Test email and SMS with consenting test accounts before enabling public bookings. The Edge Function reports each channel's result separately; missing provider configuration is not treated as successful delivery.
+## 6. Deploy
 
-## 5. Run the website
+Push the folder to the GitHub repository and enable **Settings → Pages** (branch root). The site must be served over HTTPS for OAuth.
 
-1. Open the extracted folder in VS Code.
-2. Confirm `config.js` contains your own Supabase URL and publishable/anon key.
-3. Start Live Server or deploy the folder to an HTTPS static host.
-4. Sign in with Google/Facebook. The database starts with no verified courts; an approved owner/admin must submit and verify real listings before they appear.
+## Test checklist before launch
 
-## Security notes
+1. Sign up with email, confirm via the email link, sign in.
+2. As owner: add a court; publish it with the SQL above.
+3. As a second (player) account: request a slot → it still shows *Available* for others.
+4. As owner: Confirm → the slot shows *Booked* for everyone; an overlapping pending request becomes *Declined*.
+5. Try a wrong mobile number (wrong digit count or prefix for the country) and a wrong email → both are rejected.
+6. Cancel the confirmed booking → the slot is available again.
+7. Open the site on a second device → the same bookings appear.
 
-- Browser code contains only the Supabase publishable/anon key; RLS policies protect records. Keep service-role keys and provider secrets only in Supabase Edge Function secrets.
-- Do not grant the `admin` role to owners. Admin role changes and court verification are intentionally manual in this build.
-- The booking RPC is the only intended booking insertion path; the database exclusion constraint is the final concurrency guard, even if two users click the same slot at once.
-- Configure Supabase backups, MFA for administrators, email confirmation, rate limits, log retention, and a privacy notice before launch.
-- Test cancellation permissions, timezone behavior, concurrent booking attempts, OAuth redirects, and notification delivery in a staging project before production.
+Not included: online payments, refunds, an admin screen (court verification and roles are done in SQL), production monitoring. Configure backups and a privacy notice before taking real bookings.
