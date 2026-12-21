@@ -1,5 +1,5 @@
 -- ============================================================================
--- SportSpot database schema (v2) for Supabase / PostgreSQL 15+
+-- SportSpot database schema (v2.1, with court photos) for Supabase / PostgreSQL 15+
 -- Run the whole file ONCE on a NEW project (SQL Editor), or apply it as a migration.
 --
 -- Booking flow
@@ -436,3 +436,48 @@ revoke all on function public.respond_to_booking(uuid, text) from public, anon, 
 grant execute on function public.respond_to_booking(uuid, text) to authenticated;
 revoke all on function public.get_court_day_availability(uuid, date) from public, anon, authenticated;
 grant execute on function public.get_court_day_availability(uuid, date) to anon, authenticated;
+
+-- ---------- 8. Court photos --------------------------------------------------
+-- Up to 5 JPEG photos per court, stored in the public "court-images" bucket under "<court_id>/<name>.jpg".
+-- Only the court's owner can upload or delete in that court's folder; anyone can view (public bucket).
+create or replace function public.court_images_valid(p_court uuid, p_images text[])
+returns boolean language sql immutable set search_path = '' as $$
+  select p_images is not null
+     and coalesce(cardinality(p_images), 0) <= 5
+     and not exists (select 1 from unnest(p_images) p
+                      where p !~ ('^' || p_court::text || '/[A-Za-z0-9_-]{8,64}\.jpg$'));
+$$;
+
+alter table public.courts add column if not exists images text[] not null default '{}';
+alter table public.courts drop constraint if exists courts_images_valid;
+alter table public.courts add constraint courts_images_valid check (public.court_images_valid(id, images));
+grant update (images) on public.courts to authenticated;
+
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('court-images', 'court-images', true, 2097152, array['image/jpeg'])
+on conflict (id) do update
+  set public = excluded.public, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+create or replace function private.owns_court_folder(p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when p_name ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/[A-Za-z0-9_-]{8,64}\.jpg$'
+    then exists (select 1 from public.courts c join public.profiles pr on pr.id = c.owner_id
+                  where c.id = split_part(p_name, '/', 1)::uuid
+                    and c.owner_id = (select auth.uid())
+                    and pr.role in ('owner', 'admin'))
+    else false
+  end;
+$$;
+revoke all on function private.owns_court_folder(text) from public, anon;
+grant execute on function private.owns_court_folder(text) to authenticated;
+
+drop policy if exists "Court photos: owners upload" on storage.objects;
+create policy "Court photos: owners upload" on storage.objects for insert to authenticated
+  with check (bucket_id = 'court-images' and private.owns_court_folder(name));
+drop policy if exists "Court photos: owners read own" on storage.objects;
+create policy "Court photos: owners read own" on storage.objects for select to authenticated
+  using (bucket_id = 'court-images' and private.owns_court_folder(name));
+drop policy if exists "Court photos: owners delete" on storage.objects;
+create policy "Court photos: owners delete" on storage.objects for delete to authenticated
+  using (bucket_id = 'court-images' and private.owns_court_folder(name));

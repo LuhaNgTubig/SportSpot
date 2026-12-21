@@ -52,6 +52,9 @@
     if (ap === 'AM' && h === 12) h = 0;
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`;
   };
+  const BUCKET = 'court-images';
+  const imageUrl = path => c().storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+  const newId = () => (window.crypto?.randomUUID ? window.crypto.randomUUID() : (Date.now().toString(36) + Math.random().toString(36).slice(2, 12)));
   const STATUS = { pending: 'Pending', confirmed: 'Confirmed', cancelled: 'Cancelled', declined: 'Declined' };
   const ART = { Basketball: ['basket', '#d8e9d7'], Pickleball: ['pickle', '#e9e8c9'], Badminton: ['badminton', '#dce8ee'], Volleyball: ['badminton', '#dce8ee'] };
 
@@ -59,6 +62,7 @@
     configured,
     get client() { return client; },
     timeLabel,
+    imageUrl,
 
     // ---------- accounts ----------
     async session() { if (!client) return null; const { data } = await client.auth.getSession(); return data.session; },
@@ -114,13 +118,31 @@
         opening_time: v.opening_time, closing_time: v.closing_time
       };
       if (id) {
+        if (Array.isArray(v.imagePaths)) payload.images = v.imagePaths;
         const { data, error } = await c().from('courts').update(payload).eq('id', id).eq('owner_id', s.user.id).select('id');
         if (error) fail(error);
         if (!data?.length) throw new Error('Could not update this court.');
-      } else {
-        const { error } = await c().from('courts').insert(payload);
-        if (error) fail(error);
+        return id;
       }
+      const { data, error } = await c().from('courts').insert(payload).select('id').single();
+      if (error) fail(error);
+      return data.id;
+    },
+    // ---------- court photos ----------
+    async uploadCourtImage(courtId, blob) {
+      const path = `${courtId}/${newId()}.jpg`;
+      const { error } = await c().storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', cacheControl: '31536000', upsert: false });
+      if (error) fail(error);
+      return path;
+    },
+    async setCourtImages(courtId, paths) {
+      const { data, error } = await c().from('courts').update({ images: paths }).eq('id', courtId).select('id');
+      if (error) fail(error);
+      if (!data?.length) throw new Error('Could not save the court photos.');
+    },
+    async removeCourtImages(paths) {
+      if (!paths?.length) return;
+      try { await c().storage.from(BUCKET).remove(paths); } catch (_e) { /* best effort: unused files are harmless */ }
     },
     async courts() {
       if (!client) return null;
@@ -129,7 +151,7 @@
       return data.map(x => {
         const [kind, accent] = ART[x.sport] || ['badminton', '#dce8ee'];
         return {
-          ...x, rate: Number(x.hourly_rate), discount: x.discounted_rate ? Number(x.discounted_rate) : null,
+          ...x, imagePaths: x.images || [], images: (x.images || []).map(imageUrl), rate: Number(x.hourly_rate), discount: x.discounted_rate ? Number(x.discounted_rate) : null,
           location: x.address, hours: `${timeLabel(x.opening_time)} – ${timeLabel(x.closing_time)}`,
           slots: makeSlots(x.opening_time, x.closing_time), rating: 'Verified', accent, kind, social: ''
         };
