@@ -53,7 +53,7 @@ validation.js         email and country-specific mobile number checks
 images.js             photo resize and re-encode before upload
 config.js             public Supabase URL and publishable key
 config.example.js     template for config.js
-supabase/schema.sql   full database schema (tables, rules, functions, photo storage)
+supabase/schema.sql   full database schema (tables, rules, functions, photo storage, reports)
 supabase/functions/send-booking-notification/   optional email + SMS function
 ```
 
@@ -126,6 +126,19 @@ select reference, court_name, contact_name, contact_phone, starts_at, status fro
 ```
 
 Only give the `owner` role to people whose ownership you have verified. There is no in-app admin screen; the Supabase dashboard login is the administrator access, so protect it with a strong password and two-step verification.
+
+## Reports from users
+
+The **Report an issue** button saves each report to the database (table `issue_reports`), with the report type, message, optional contact, the page address, and the account email if the person was signed in. Nobody can read these from the website; you read them in the dashboard under **Table Editor → issue_reports**, or in the SQL Editor:
+
+```sql
+select created_at, report_type, message, contact, user_email, status
+from public.issue_reports order by created_at desc;
+
+-- mark one as handled
+update public.issue_reports set status = 'resolved', admin_notes = 'Fixed' where id = 'REPORT_ID';
+```
+Statuses: `new`, `in_progress`, `resolved`, `dismissed`. Reports are limited to 10 per signed-in user per hour and 60 per hour from signed-out visitors, to prevent flooding.
 
 ## Phone number rules
 

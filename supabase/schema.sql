@@ -481,3 +481,63 @@ create policy "Court photos: owners read own" on storage.objects for select to a
 drop policy if exists "Court photos: owners delete" on storage.objects;
 create policy "Court photos: owners delete" on storage.objects for delete to authenticated
   using (bucket_id = 'court-images' and private.owns_court_folder(name));
+
+-- ---------- 9. Issue reports ("Report an issue" button) -----------------------
+-- Visitors and players submit through submit_issue_report(); nobody can read the table from the website.
+-- Read and manage reports in the Supabase dashboard: Table Editor -> issue_reports.
+create table if not exists public.issue_reports (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  report_type text not null check (report_type in ('Incorrect court information','Availability or schedule issue','Booking problem','Website bug','Other')),
+  message text not null check (char_length(message) between 5 and 2000),
+  contact text check (contact is null or char_length(contact) <= 200),
+  user_id uuid references auth.users(id) on delete set null,
+  user_email text check (user_email is null or char_length(user_email) <= 254),
+  page_url text check (page_url is null or char_length(page_url) <= 500),
+  user_agent text check (user_agent is null or char_length(user_agent) <= 400),
+  status text not null default 'new' check (status in ('new','in_progress','resolved','dismissed')),
+  admin_notes text check (admin_notes is null or char_length(admin_notes) <= 2000)
+);
+create index if not exists issue_reports_created_idx on public.issue_reports (created_at desc);
+create index if not exists issue_reports_user_idx on public.issue_reports (user_id);
+alter table public.issue_reports enable row level security;
+revoke all on public.issue_reports from anon, authenticated;
+
+create or replace function public.submit_issue_report(
+  p_type text,
+  p_message text,
+  p_contact text default null,
+  p_page_url text default null,
+  p_user_agent text default null
+) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare
+  v_user uuid := auth.uid();
+  v_msg text := btrim(coalesce(p_message, ''));
+  v_contact text := nullif(btrim(coalesce(p_contact, '')), '');
+  v_id uuid;
+begin
+  if p_type is null or p_type not in ('Incorrect court information','Availability or schedule issue','Booking problem','Website bug','Other') then
+    raise exception 'Choose a report type.' using errcode = '22023';
+  end if;
+  if char_length(v_msg) < 5 then raise exception 'Please describe the issue in a little more detail.' using errcode = '22023'; end if;
+  if char_length(v_msg) > 2000 then raise exception 'Please keep the message under 2000 characters.' using errcode = '22023'; end if;
+  if v_contact is not null and char_length(v_contact) > 200 then raise exception 'The contact detail is too long.' using errcode = '22023'; end if;
+
+  -- simple flood protection
+  if v_user is not null then
+    if (select count(*) from public.issue_reports where user_id = v_user and created_at > now() - interval '1 hour') >= 10 then
+      raise exception 'You have sent several reports recently. Please try again later.';
+    end if;
+  elsif (select count(*) from public.issue_reports where user_id is null and created_at > now() - interval '1 hour') >= 60 then
+    raise exception 'Too many reports right now. Please try again later.';
+  end if;
+
+  insert into public.issue_reports (report_type, message, contact, user_id, user_email, page_url, user_agent)
+  values (p_type, v_msg, v_contact, v_user, left(nullif(auth.jwt() ->> 'email', ''), 254), left(p_page_url, 500), left(p_user_agent, 400))
+  returning id into v_id;
+  return v_id;
+end; $$;
+
+revoke all on function public.submit_issue_report(text, text, text, text, text) from public, anon, authenticated;
+grant execute on function public.submit_issue_report(text, text, text, text, text) to anon, authenticated;

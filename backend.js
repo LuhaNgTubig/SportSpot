@@ -8,6 +8,7 @@
   const configured = /^https?:\/\/\S+$/i.test(url) && !!key && !/YOUR_/i.test(url + key);
 
   let client = null;
+  let profileCache = null;   // { uid, at, data }: avoids a network round trip on every click
   if (configured && window.supabase?.createClient) {
     client = window.supabase.createClient(url, key, {
       auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true }
@@ -67,11 +68,15 @@
     // ---------- accounts ----------
     async session() { if (!client) return null; const { data } = await client.auth.getSession(); return data.session; },
     async user() { return (await this.session())?.user || null; },
-    async profile() {
+    // Cached for 2 minutes; pass force=true where the role matters (owner portal).
+    async profile(force) {
       const s = await this.session();
       if (!s) return null;
-      const { data, error } = await c().from('profiles').select('*').eq('id', s.user.id).maybeSingle();
+      const uid = s.user.id;
+      if (!force && profileCache && profileCache.uid === uid && Date.now() - profileCache.at < 120000) return profileCache.data;
+      const { data, error } = await c().from('profiles').select('*').eq('id', uid).maybeSingle();
       if (error) fail(error);
+      profileCache = { uid, at: Date.now(), data };
       return data;
     },
     async signInEmail(email, password) {
@@ -98,7 +103,7 @@
       if (error) fail(error, authMsg);
     },
     async signOut() { if (client) { const { error } = await client.auth.signOut({ scope: 'local' }); if (error) fail(error, authMsg); } },
-    onAuthChange(cb) { return c().auth.onAuthStateChange((event, session) => cb(event, session)); },
+    onAuthChange(cb) { return c().auth.onAuthStateChange((event, session) => { if (event !== 'TOKEN_REFRESHED') profileCache = null; cb(event, session); }); },
     async updateContact(phone) {
       const s = await this.session();
       if (!s) throw new Error('Sign in first.');
@@ -106,6 +111,15 @@
       const { data, error } = await c().from('profiles').update({ phone }).eq('id', s.user.id).select('id');
       if (error) fail(error);
       if (!data?.length) throw new Error('Could not save your mobile number.');
+      profileCache = null;
+    },
+    // Saved to the database (table issue_reports); works signed in or out.
+    async submitReport({ type, message, contact }) {
+      const { error } = await c().rpc('submit_issue_report', {
+        p_type: type, p_message: message, p_contact: contact || null,
+        p_page_url: (location.origin + location.pathname).slice(0, 500), p_user_agent: String(navigator.userAgent || '').slice(0, 400)
+      });
+      if (error) fail(error);
     },
 
     // ---------- courts ----------

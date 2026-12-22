@@ -38,6 +38,18 @@ function bindGallery(c){
   }));
 }
 function setupPhotos(c){
+  try{
+    if(!window.SportSpotImages)throw new Error('images.js missing');
+    return setupPhotosInner(c);
+  }catch(e){
+    console.error('SportSpot photo tools unavailable:',e);
+    const grid=$('#photo-grid'),input=$('#photo-input');
+    if(grid)grid.innerHTML='<p class="muted" style="margin:6px 0;color:#a3544b">The photo tools did not load, so photos cannot be added right now. Refresh the page (Ctrl+F5) and try again. If it keeps happening, make sure images.js was uploaded together with the other site files.</p>';
+    if(input)input.disabled=true;
+    return {original:[...(c.imagePaths||[])],keep:[...(c.imagePaths||[])],added:[]};
+  }
+}
+function setupPhotosInner(c){
   const st={original:[...(c.imagePaths||[])],keep:[...(c.imagePaths||[])],added:[]};
   const grid=$('#photo-grid'),input=$('#photo-input'),max=SportSpotImages.MAX_PHOTOS;
   const draw=()=>{
@@ -91,12 +103,47 @@ async function saveLiveCourt(id,payload,photos,btn){
   }
 }
 function renderCourts(){const q=$('#search-input').value.toLowerCase().trim(),sport=$('#sport-filter').value,sort=$('#sort-filter').value;let list=courts.filter(c=>(activeFilter==='all'||c.sport===activeFilter)&&(sport==='all'||c.sport===sport)&&(!q||`${c.name} ${c.sport} ${c.location} ${c.description}`.toLowerCase().includes(q)));if(sort==='low')list.sort((a,b)=>(a.discount||a.rate)-(b.discount||b.rate));if(sort==='high')list.sort((a,b)=>(b.discount||b.rate)-(a.discount||a.rate));$('#result-count').innerHTML=`${list.length} ${list.length===1?'court':'courts'} <span>in Ampayon</span>`;$('#court-grid').innerHTML=list.map(c=>`<article class="court-card"><div class="court-photo">${courtVisual(c)}<span class="sport-pill">${c.sport}</span><span class="availability-pill">● ${window.SportSpotBackend?.configured?'Live availability':'Demo slots'}</span></div><div class="court-body"><div class="court-location">⌖ ${escapeHTML(c.location)}</div><h3>${escapeHTML(c.name)}</h3><p class="court-desc">${escapeHTML(c.description)}</p><div class="card-meta"><div class="price">${money(c.discount||c.rate)} <small>/ hour${c.discount?` · <s>${money(c.rate)}</s>`:''}</small></div><div class="rating"><b>★</b> ${c.rating||'New'}</div></div><div class="card-actions"><button class="btn btn-outline" data-details="${c.id}">View details</button><button class="btn btn-primary" data-book="${c.id}">Book now <span>→</span></button></div></div></article>`).join('');$('#empty-state').classList.toggle('hidden',list.length>0);$('#court-grid').classList.toggle('hidden',!list.length)}
-async function setPage(page){if(window.SportSpotBackend?.configured){try{bookings=await SportSpotBackend.bookings()||[];if(page==='home')courts=await SportSpotBackend.courts()||[];}catch(e){toast(e.message||'Could not load live data.','error');}}if(page==='home'){location.hash='';$('#app').innerHTML=HOME_CONTENT;bindMain();renderCourts();bootBackend();window.scrollTo(0,0);return}if(page==='my-bookings'){renderMyBookings();return}if(page==='owner'){renderOwner();return}}
+let currentPage='home',_navToken=0,publicCourts=[];
+const bookingsSig=list=>JSON.stringify((list||[]).map(b=>[b.id,b.status]));
+async function setPage(page){
+  currentPage=page;const token=++_navToken;
+  if(page==='home'){
+    if(isLive())courts=publicCourts;
+    location.hash='';$('#app').innerHTML=HOME_CONTENT;bindMain();renderCourts();
+    const root=document.documentElement;root.style.scrollBehavior='auto';window.scrollTo(0,0);root.style.scrollBehavior='';
+    bootBackend();
+    return;
+  }
+  if(page==='my-bookings'){
+    renderMyBookings();
+    if(isLive()){
+      try{
+        const before=bookingsSig(bookings),fresh=await SportSpotBackend.bookings()||[];
+        if(token===_navToken){const changed=bookingsSig(fresh)!==before;bookings=fresh;if(changed)renderMyBookings()}
+      }catch(e){if(token===_navToken)toast(e.message||'Could not load live data.','error')}
+    }
+    return;
+  }
+  if(page==='owner'){renderOwner();return}
+}
 function bindMain(){ $$('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.page==='home'));$('#search-input')?.addEventListener('input',renderCourts);$('#sport-filter')?.addEventListener('change',renderCourts);$('#sort-filter')?.addEventListener('change',renderCourts);$('#search-button')?.addEventListener('click',()=>{renderCourts();$('#browse-section').scrollIntoView({behavior:'smooth'})});$('#quick-filters')?.addEventListener('click',e=>{let b=e.target.closest('[data-filter]');if(!b)return;activeFilter=b.dataset.filter;$$('.chip').forEach(x=>x.classList.toggle('selected',x===b));renderCourts()});$('#clear-filters')?.addEventListener('click',()=>{$('#search-input').value='';$('#sport-filter').value='all';activeFilter='all';$$('.chip').forEach(x=>x.classList.toggle('selected',x.dataset.filter==='all'));renderCourts()});$('#court-grid')?.addEventListener('click',e=>{let d=e.target.closest('[data-details]'),b=e.target.closest('[data-book]');if(d)showDetails(d.dataset.details);if(b)startBooking(b.dataset.book)});$('#report-open')?.addEventListener('click',openReport);$('#account-open')?.addEventListener('click',openAccount);$('#mobile-menu')?.addEventListener('click',toggleMenu)}
 function showModal(content){$('#modal-content').innerHTML=content;$('#modal-backdrop').classList.remove('hidden');$('#modal-close').onclick=closeModal}
 function closeModal(){$('#modal-backdrop').classList.add('hidden')}
 function showDetails(id){let c=courts.find(x=>x.id===id);if(!c)return;showModal(`<div class="eyebrow dark">COURT DETAILS</div><h2>${escapeHTML(c.name)}</h2><p class="modal-sub">${escapeHTML(c.description)}</p><div class="detail-layout"><div class="detail-art">${courtGallery(c)}</div><div class="detail-facts"><div class="fact"><small>LOCATION</small><b>⌖ ${escapeHTML(c.location)}</b></div><div class="fact"><small>OPERATING HOURS</small><b>${escapeHTML(c.hours)}</b></div><div class="fact"><small>HOURLY RATE</small><b>${money(c.discount||c.rate)} ${c.discount?`<s>${money(c.rate)}</s>`:''}</b></div><div class="fact"><small>SPORT</small><b>${escapeHTML(c.sport)}</b></div></div></div><p class="modal-sub" style="margin-top:15px">${c.social?`Social media: <a href="${escapeHTML(c.social)}" target="_blank" rel="noopener">Court social page ↗</a> · `:''}${isLive()?'':'Demo listing; '}Confirm details with the court owner.</p><button class="btn btn-primary block" id="details-book">Check time slots <span>→</span></button>`);$('#details-book').onclick=()=>startBooking(id);bindGallery(c)}
-async function startBooking(id){selectedCourt=courts.find(c=>c.id===id);selectedDate=today();selectedSlots=[];merchandise=false;window._liveReservedSlots=[];if(window.SportSpotBackend?.configured){try{const av=await SportSpotBackend.bookedSlots(id,selectedDate);window._liveReservedSlots=av.booked;selectedCourt.slots=av.slots;if(av.closed){toast('This court is closed on the selected date.','error');return}}catch(e){toast(e.message||'Could not check availability.','error');return}}renderChooseTime()}
+async function startBooking(id){
+  const court=courts.find(c=>c.id===id);if(!court)return;
+  selectedCourt=court;selectedDate=today();selectedSlots=[];merchandise=false;window._liveReservedSlots=[];
+  if(isLive()){
+    showModal('<div class="stepper"><span class="step active"><b>1</b> Choose time</span><span class="step"><b>2</b> Review</span><span class="step"><b>3</b> Confirm</span></div><h2>Checking availability…</h2><p class="modal-sub">Loading the latest open times for '+escapeHTML(court.name)+'.</p>');
+    try{
+      const av=await SportSpotBackend.bookedSlots(id,selectedDate);
+      if(selectedCourt!==court||$('#modal-backdrop').classList.contains('hidden'))return;
+      window._liveReservedSlots=av.booked;court.slots=av.slots;
+      if(av.closed){closeModal();toast('This court is closed on the selected date.','error');return}
+    }catch(e){if(selectedCourt===court)closeModal();toast(e.message||'Could not check availability.','error');return}
+  }
+  renderChooseTime();
+}
 function reservedSlots(courtId,date){
   const local=bookings.filter(b=>b.courtId===courtId&&b.date===date&&b.status==='Confirmed').flatMap(b=>b.slots);
   const liveSlots=isLive()&&courtId===selectedCourt?.id&&date===selectedDate?(window._liveReservedSlots||[]):[];
@@ -105,7 +152,7 @@ function reservedSlots(courtId,date){
 function requestedSlots(courtId,date){
   return [...new Set(bookings.filter(b=>b.courtId===courtId&&b.date===date&&b.status==='Pending'&&b.isMine!==false).flatMap(b=>b.slots))];
 }
-function renderChooseTime(){let c=selectedCourt;let reserved=reservedSlots(c.id,selectedDate),requested=requestedSlots(c.id,selectedDate);showModal(`<div class="stepper"><span class="step active"><b>1</b> Choose time</span><span class="step"><b>2</b> Review</span><span class="step"><b>3</b> Confirm</span></div><div class="eyebrow dark">RESERVE A COURT</div><h2>Choose your date & time</h2><p class="modal-sub">${escapeHTML(c.name)} · ${money(c.discount||c.rate)} per hour. Each selected slot is 30 minutes.</p><label class="modal-label" for="booking-date">SELECT DATE</label><input type="date" id="booking-date" min="${today()}" value="${selectedDate}"><div class="modal-label">AVAILABLE TIME SLOTS <span style="font-weight:400;letter-spacing:0">(select consecutive slots)</span></div><div class="slot-grid" id="slot-grid">${c.slots.map((s,i)=>{let unavailable=reserved.includes(s)||requested.includes(s);return `<button class="slot ${selectedSlots.includes(s)?'selected':''}" data-slot="${s}" ${unavailable?'disabled':''}>${s}<br><small>${reserved.includes(s)?'Booked':requested.includes(s)?'Requested':'Available'}</small></button>`}).join('')}</div><p class="modal-sub" id="slot-feedback">Select one or more 30-minute slots. Greyed-out times are already booked (confirmed by the court owner) or already requested by you.</p><button class="btn btn-primary block" id="to-review">Review booking <span>→</span></button>`);$('#booking-date').onchange=async e=>{selectedDate=e.target.value;selectedSlots=[];if(window.SportSpotBackend?.configured){try{const av=await SportSpotBackend.bookedSlots(c.id,selectedDate);window._liveReservedSlots=av.booked;c.slots=av.slots;if(av.closed){toast('This court is closed on that date.','error');return}}catch(err){toast(err.message||'Availability check failed.','error');return}}renderChooseTime()};$('#slot-grid').onclick=e=>{let b=e.target.closest('[data-slot]');if(!b||b.disabled)return;let s=b.dataset.slot;selectedSlots=selectedSlots.includes(s)?selectedSlots.filter(x=>x!==s):[...selectedSlots,s];selectedSlots.sort((a,b)=>c.slots.indexOf(a)-c.slots.indexOf(b));$$('.slot').forEach(x=>x.classList.toggle('selected',selectedSlots.includes(x.dataset.slot)));$('#slot-feedback').textContent=selectedSlots.length?`${selectedSlots.length} slot(s) selected · ${selectedSlots.length*30} minutes`:'Select one or more 30-minute slots.'};$('#to-review').onclick=()=>{if(!selectedDate||selectedDate<today()){toast('Please choose a valid date.','error');return}if(!selectedSlots.length){toast('Select at least one available time slot.','error');return}if(selectedSlots.length>1){let indexes=selectedSlots.map(s=>c.slots.indexOf(s));if(Math.max(...indexes)-Math.min(...indexes)!==indexes.length-1){toast('Choose consecutive time slots for one booking.','error');return}}renderReview()}}
+function renderChooseTime(){let c=selectedCourt;let reserved=reservedSlots(c.id,selectedDate),requested=requestedSlots(c.id,selectedDate);showModal(`<div class="stepper"><span class="step active"><b>1</b> Choose time</span><span class="step"><b>2</b> Review</span><span class="step"><b>3</b> Confirm</span></div><div class="eyebrow dark">RESERVE A COURT</div><h2>Choose your date & time</h2><p class="modal-sub">${escapeHTML(c.name)} · ${money(c.discount||c.rate)} per hour. Each selected slot is 30 minutes.</p><label class="modal-label" for="booking-date">SELECT DATE</label><input type="date" id="booking-date" min="${today()}" value="${selectedDate}"><div class="modal-label">AVAILABLE TIME SLOTS <span style="font-weight:400;letter-spacing:0">(select consecutive slots)</span></div><div class="slot-grid" id="slot-grid">${c.slots.map((s,i)=>{let unavailable=reserved.includes(s)||requested.includes(s);return `<button class="slot ${selectedSlots.includes(s)?'selected':''}" data-slot="${s}" ${unavailable?'disabled':''}>${s}<br><small>${reserved.includes(s)?'Booked':requested.includes(s)?'Requested':'Available'}</small></button>`}).join('')}</div><p class="modal-sub" id="slot-feedback">Select one or more 30-minute slots. Greyed-out times are already booked (confirmed by the court owner) or already requested by you.</p><button class="btn btn-primary block" id="to-review">Review booking <span>→</span></button>`);$('#booking-date').onchange=async e=>{selectedDate=e.target.value;selectedSlots=[];if(window.SportSpotBackend?.configured){const restoreGrid=()=>{const g=$('#slot-grid');if(g){g.style.opacity='';g.style.pointerEvents=''}};$('#slot-grid').style.opacity='.45';$('#slot-grid').style.pointerEvents='none';$('#slot-feedback').textContent='Checking availability…';try{const av=await SportSpotBackend.bookedSlots(c.id,selectedDate);window._liveReservedSlots=av.booked;c.slots=av.slots;if(av.closed){restoreGrid();toast('This court is closed on that date.','error');return}}catch(err){restoreGrid();toast(err.message||'Availability check failed.','error');return}}renderChooseTime()};$('#slot-grid').onclick=e=>{let b=e.target.closest('[data-slot]');if(!b||b.disabled)return;let s=b.dataset.slot;selectedSlots=selectedSlots.includes(s)?selectedSlots.filter(x=>x!==s):[...selectedSlots,s];selectedSlots.sort((a,b)=>c.slots.indexOf(a)-c.slots.indexOf(b));$$('.slot').forEach(x=>x.classList.toggle('selected',selectedSlots.includes(x.dataset.slot)));$('#slot-feedback').textContent=selectedSlots.length?`${selectedSlots.length} slot(s) selected · ${selectedSlots.length*30} minutes`:'Select one or more 30-minute slots.'};$('#to-review').onclick=()=>{if(!selectedDate||selectedDate<today()){toast('Please choose a valid date.','error');return}if(!selectedSlots.length){toast('Select at least one available time slot.','error');return}if(selectedSlots.length>1){let indexes=selectedSlots.map(s=>c.slots.indexOf(s));if(Math.max(...indexes)-Math.min(...indexes)!==indexes.length-1){toast('Choose consecutive time slots for one booking.','error');return}}renderReview()}}
 async function renderReview(){
   const c=selectedCourt,live=isLive();
   const minutes=selectedSlots.length*30,hours=minutes/60,rate=c.discount||c.rate,subtotal=rate*hours,discount=c.discount?((c.rate-c.discount)*hours):0,total=subtotal;
@@ -136,9 +183,10 @@ async function renderReview(){
         if(!await SportSpotBackend.session()){toast('Sign in before sending your request.','error');openAccount();return}
         const created=await SportSpotBackend.createBooking(c.id,selectedDate,selectedSlots,{name,email,phone:phone.e164});
         localStorage.setItem('ss-name',name);
-        bookings=await SportSpotBackend.bookings()||[];
-        const booking=bookings.find(x=>x.id===created.id)||{id:created.id,ref:created.reference,courtName:c.name,location:c.location,date:selectedDate,slots:[...selectedSlots],total:Number(created.total),status:'Pending'};
+        const booking={id:created.id,ref:created.reference,name,contact:phone.e164,email,courtId:c.id,courtName:c.name,location:c.location,date:selectedDate,slots:[...selectedSlots],rate:c.discount||c.rate,total:Number(created.total),status:'Pending',createdAt:created.created_at,isMine:true};
+        bookings=[...bookings.filter(x=>x.id!==booking.id),booking];
         renderConfirmation(booking);
+        SportSpotBackend.bookings().then(list=>{if(list)bookings=list}).catch(()=>{});
       }catch(err){
         toast(err.message||'Booking failed.','error');
         if(err.code==='23P01'){try{await refreshLiveData();const av=await SportSpotBackend.bookedSlots(c.id,selectedDate);window._liveReservedSlots=av.booked;c.slots=av.slots}catch{}renderChooseTime()}
@@ -169,7 +217,7 @@ async function renderMyBookings(){
   $('#app').innerHTML=`<section class="content-section" style="padding-top:55px;min-height:65vh"><div class="eyebrow dark">YOUR ACTIVITY</div><h2 style="font:800 34px Manrope;margin:12px 0">My bookings<span class="green-period">.</span></h2><p class="muted">${live?'Requests stay pending until the court owner confirms them. Everything is stored in the shared SportSpot database.':'View your reservation details and booking receipts saved on this device.'}</p><div style="margin-top:25px;max-width:760px">${body}</div></section>`;
   $('#browse-now')?.addEventListener('click',()=>setPage('home'));
   $('#signin-now')?.addEventListener('click',openAccount);
-  $('#app').onclick=e=>{let cancel=e.target.closest('[data-cancel]'),receipt=e.target.closest('[data-receipt]');if(cancel)cancelBooking(cancel.dataset.cancel);if(receipt)showReceipt(receipt.dataset.receipt)}
+  $('#app').onclick=e=>{let cancel=e.target.closest('[data-cancel]'),receipt=e.target.closest('[data-receipt]');if(cancel){cancel.disabled=true;cancelBooking(cancel.dataset.cancel).finally(()=>{cancel.disabled=false})}if(receipt)showReceipt(receipt.dataset.receipt)}
 }
 function statusClass(s){return s==='Cancelled'||s==='Declined'?'cancelled':s==='Pending'?'pending':''}
 function bookingCard(b){
@@ -212,33 +260,47 @@ async function ownerRespond(id,action){
       }else b.status='Declined';
       save();
     }
-    renderOwner();
+    renderOwnerView();
     toast(action==='confirm'?'Booking confirmed. Its time slots are now closed to other players.':'Request declined.');
   }catch(err){
     toast(err.message||'Could not update the booking.','error');
-    if(isLive()){try{bookings=await SportSpotBackend.bookings()||[];renderOwner()}catch{}}
+    if(isLive()){try{bookings=await SportSpotBackend.bookings()||[];renderOwnerView()}catch{}}
   }
 }
+function ownerGate(title,text,withSignIn){
+  $$('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.page==='owner'));
+  $('#app').innerHTML=`<section class="content-section" style="padding-top:48px;min-height:68vh"><div class="eyebrow dark">OWNER PORTAL</div><h2 style="font:800 30px Manrope;margin:12px 0 8px">${escapeHTML(title)}<span class="green-period">.</span></h2><p class="muted" style="max-width:560px">${escapeHTML(text)}</p>${withSignIn?'<button class="btn btn-primary" id="gate-signin">Sign in</button>':''}</section>`;
+  const b=$('#gate-signin');if(b)b.addEventListener('click',openAccount);
+  $('#app').onclick=null;
+}
 async function renderOwner(){
-  const live=isLive();
+  const live=isLive(),navAt=_navToken;
   if(live){
+    if(!$('#owner-content'))ownerGate('Loading your owner portal','One moment…',false);
     try{
       const user=await SportSpotBackend.user();
-      if(!user){toast('Please sign in with your court-owner account.','error');openAccount();return}
-      const profile=await SportSpotBackend.profile();
-      if(!profile||!['owner','admin'].includes(profile.role)){showModal('<div class="eyebrow dark">OWNER ACCESS</div><h2>Owner account required</h2><p class="modal-sub">The owner portal is restricted to approved court-owner accounts. Contact the SportSpot administrator to verify your ownership and enable this role.</p>');return}
-      const rows=await SportSpotBackend.ownerCourts();
+      if(navAt!==_navToken)return;
+      if(!user){ownerGate('Sign in required','Sign in with your court-owner account to manage courts and booking requests.',true);return}
+      const profile=await SportSpotBackend.profile(true);
+      if(navAt!==_navToken)return;
+      if(!profile||!['owner','admin'].includes(profile.role)){ownerGate('Owner account required','The owner portal is restricted to approved court-owner accounts. Contact the SportSpot administrator to verify your ownership and enable this role.',false);return}
+      const [rows,list]=await Promise.all([SportSpotBackend.ownerCourts(),SportSpotBackend.bookings()]);
+      if(navAt!==_navToken)return;
       courts=rows.map(c=>({...c,id:c.id,name:c.name,sport:c.sport,rate:Number(c.hourly_rate),discount:c.discounted_rate?Number(c.discounted_rate):null,location:c.address,hours:`${SportSpotBackend.timeLabel(c.opening_time)} – ${SportSpotBackend.timeLabel(c.closing_time)}`,slots:demoCourts[0].slots,description:c.description,imagePaths:c.images||[],images:(c.images||[]).map(p=>SportSpotBackend.imageUrl(p))}));
-      bookings=await SportSpotBackend.bookings()||[];
-    }catch(e){toast(e.message||'Owner access check failed.','error');return}
+      bookings=list||[];
+    }catch(e){if(navAt===_navToken){ownerGate('Could not load the owner portal',e.message||'Please try again.',false);toast(e.message||'Owner access check failed.','error')}return}
   }
+  renderOwnerView();
+}
+function renderOwnerView(){
+  const live=isLive();
   $$('.nav-link').forEach(b=>b.classList.toggle('active',b.dataset.page==='owner'));
   const ob=ownerBookings(),confirmed=ob.filter(b=>b.status==='Confirmed'),pending=ob.filter(b=>b.status==='Pending');
   $('#app').innerHTML=`<section class="content-section" style="padding-top:48px;min-height:68vh"><div class="eyebrow dark">COURT MANAGEMENT</div><div style="display:flex;justify-content:space-between;align-items:end;gap:15px;flex-wrap:wrap"><div><h2 style="font:800 34px Manrope;margin:12px 0 7px">Owner portal<span class="green-period">.</span></h2><p class="muted">Manage your court listings and answer booking requests.</p></div><button class="btn btn-primary" id="add-court">＋ Add court</button></div><div class="notice">${live?'Live owner data. New listings are verified and published by the SportSpot administrator. Booking requests need your confirmation; confirming one closes its time slots to other players automatically.':'Demo owner portal: changes are stored in this browser only. Confirm a pending request to close its time slots.'}</div><div class="owner-tabs"><button class="owner-tab ${ownerTab==='overview'?'active':''}" data-owner-tab="overview">Overview</button><button class="owner-tab ${ownerTab==='reservations'?'active':''}" data-owner-tab="reservations">Reservations${pending.length?` (${pending.length})`:''}</button><button class="owner-tab ${ownerTab==='courts'?'active':''}" data-owner-tab="courts">My courts</button></div><div id="owner-content">${ownerTab==='overview'?ownerOverview(confirmed,pending):ownerTab==='reservations'?ownerReservations():ownerCourts()}</div></section>`;
   $('#app').onclick=async e=>{
     const tab=e.target.closest('[data-owner-tab]'),status=e.target.closest('[data-owner-status]'),respond=e.target.closest('[data-owner-respond]'),edit=e.target.closest('[data-edit-court]'),del=e.target.closest('[data-delete-court]');
-    if(tab){ownerTab=tab.dataset.ownerTab;renderOwner();return}
-    if(respond){await ownerRespond(respond.dataset.ownerRespond,respond.dataset.action);return}
+    if(tab){ownerTab=tab.dataset.ownerTab;renderOwnerView();return}
+    if(respond){const label=respond.textContent;respond.disabled=true;respond.textContent='Working…';try{await ownerRespond(respond.dataset.ownerRespond,respond.dataset.action)}finally{respond.disabled=false;respond.textContent=label}return}
     if(status){
       const b=bookings.find(x=>x.id===status.dataset.ownerStatus);
       if(b){
@@ -246,7 +308,7 @@ async function renderOwner(){
         try{
           if(isLive()){await SportSpotBackend.updateBookingStatus(b.id,'cancelled');bookings=await SportSpotBackend.bookings()||[]}
           else{b.status=status.dataset.next;save()}
-          renderOwner();toast('Booking cancelled. Its time slots are open again.');
+          renderOwnerView();toast('Booking cancelled. Its time slots are open again.');
         }catch(err){toast(err.message||'Could not cancel booking.','error')}
       }
       return;
@@ -274,7 +336,22 @@ function ownerCourts(){
 }
 function editCourt(id){let c=id?courts.find(x=>x.id===id):{name:'',sport:'Basketball',location:'Brgy. Ampayon, Butuan City',description:'',rate:300,discount:'',hours:'7:00 AM – 9:00 PM',slots:['7:00 AM','7:30 AM','8:00 AM','8:30 AM','9:00 AM','9:30 AM','10:00 AM','10:30 AM','1:00 PM','1:30 PM','2:00 PM','2:30 PM'],accent:'#dce9d8',kind:'basket'};showModal(`<div class="eyebrow dark">COURT INFORMATION</div><h2>${id?'Edit court':'Add a court'}</h2><p class="modal-sub">Keep the listing information accurate for players and coaches.</p><form id="court-form"><div class="owner-form-grid"><div><label class="modal-label">COURT NAME</label><input name="name" required value="${escapeHTML(c.name)}"></div><div><label class="modal-label">SPORT</label><select name="sport">${['Basketball','Badminton','Pickleball','Volleyball'].map(s=>`<option ${c.sport===s?'selected':''}>${s}</option>`).join('')}</select></div><div><label class="modal-label">HOURLY RATE (₱)</label><input name="rate" type="number" min="1" required value="${c.rate}"></div><div><label class="modal-label">DISCOUNTED RATE (OPTIONAL)</label><input name="discount" type="number" min="1" value="${c.discount||''}"></div></div><label class="modal-label">LOCATION</label><input name="location" required value="${escapeHTML(c.location)}"><label class="modal-label">DESCRIPTION</label><textarea name="description" required>${escapeHTML(c.description)}</textarea><div class="owner-form-grid"><div><label class="modal-label">OPENING TIME</label><input name="opening_time" type="time" required value="${c.opening_time||'06:00'}"></div><div><label class="modal-label">CLOSING TIME</label><input name="closing_time" type="time" required value="${c.closing_time||'22:00'}"></div></div>${isLive()?'<label class="modal-label">COURT PHOTOS (UP TO 5)</label><div id="photo-grid" class="photo-grid"></div><input id="photo-input" type="file" accept="image/*" multiple><div class="field-hint">JPG, PNG or WebP. Photos are resized automatically and location data is removed. Only upload photos you have the right to use.</div><div class="notice">Listings are reviewed by the SportSpot administrator before players can see them. Changing a rate or hours does not affect existing bookings.</div>':'<label class="modal-label">OPERATING HOURS (DEMO)</label><input name="hours" required value="'+escapeHTML(c.hours)+'">'}<button class="btn btn-primary block" type="submit">Save court details</button></form>`);const photos=isLive()?setupPhotos(c):null;$('#court-form').onsubmit=e=>{e.preventDefault();let f=new FormData(e.target),data={...c,id:id||'court-'+Date.now(),name:f.get('name').trim(),sport:f.get('sport'),rate:Number(f.get('rate')),discount:f.get('discount')?Number(f.get('discount')):null,location:f.get('location').trim(),description:f.get('description').trim(),hours:String(f.get('hours')||c.hours||'').trim(),rating:c.rating||'New',social:c.social||'',kind:c.kind||'basket',accent:c.accent||'#dce9d8',slots:c.slots||demoCourts[0].slots};if(data.discount&&data.discount>=data.rate){toast('Discounted rate must be lower than regular rate.','error');return}if(f.get('closing_time')<=f.get('opening_time')){toast('Closing time must be later than opening time.','error');return}if(window.SportSpotBackend?.configured){saveLiveCourt(id,{...data,opening_time:f.get('opening_time'),closing_time:f.get('closing_time')},photos,e.target.querySelector('button[type=submit]'));return}if(id)courts=courts.map(x=>x.id===id?data:x);else courts.push(data);save();closeModal();renderOwner();toast('Court details saved.')}}
 function deleteCourt(id){if(!confirm('Delete this court listing? Existing reservations remain in booking history.'))return;courts=courts.filter(c=>c.id!==id);save();renderOwner();toast('Court listing deleted.')}
-function openReport(){showModal(`<div class="eyebrow dark">HELP US IMPROVE</div><h2>Report a bug or discrepancy</h2><p class="modal-sub">Tell us what went wrong or which court information needs correction.</p><form id="report-form"><label class="modal-label">REPORT TYPE</label><select name="type"><option>Incorrect court information</option><option>Availability or schedule issue</option><option>Booking problem</option><option>Website bug</option><option>Other</option></select><label class="modal-label">YOUR MESSAGE</label><textarea name="message" required placeholder="Describe the issue..."></textarea><label class="modal-label">CONTACT (OPTIONAL)</label><input name="contact" placeholder="Email or phone number"><button class="btn btn-primary block">Submit report</button></form>`);$('#report-form').onsubmit=e=>{e.preventDefault();let reports=load('ss-reports',[]);reports.push({...Object.fromEntries(new FormData(e.target)),createdAt:new Date().toISOString()});localStorage.setItem('ss-reports',JSON.stringify(reports));closeModal();toast('Thank you. Your demo report was saved locally.')}}
+function openReport(){
+  const live=isLive();
+  showModal(`<div class="eyebrow dark">HELP US IMPROVE</div><h2>Report a bug or discrepancy</h2><p class="modal-sub">Tell us what went wrong or which court information needs correction.</p><form id="report-form" novalidate><label class="modal-label" for="report-type">REPORT TYPE</label><select id="report-type" name="type"><option>Incorrect court information</option><option>Availability or schedule issue</option><option>Booking problem</option><option>Website bug</option><option>Other</option></select><label class="modal-label" for="report-message">YOUR MESSAGE</label><textarea id="report-message" name="message" maxlength="2000" placeholder="Describe the issue..."></textarea><label class="modal-label" for="report-contact">CONTACT (OPTIONAL)</label><input id="report-contact" name="contact" maxlength="200" placeholder="Email or phone number"><button class="btn btn-primary block" id="report-submit" type="submit">Submit report</button></form>`);
+  $('#report-form').onsubmit=async e=>{
+    e.preventDefault();
+    const f=new FormData(e.target),type=String(f.get('type')||''),message=String(f.get('message')||'').trim(),contact=String(f.get('contact')||'').trim();
+    if(message.length<5){toast('Please describe the issue in a little more detail.','error');return}
+    if(contact&&!SportSpotForms.isValidEmail(contact)&&!/^\+?[\d][\d\s().-]{5,24}$/.test(contact)){toast('Enter a valid email or phone number, or leave the contact blank.','error');return}
+    const btn=$('#report-submit');btn.disabled=true;btn.textContent='Sending…';
+    try{
+      if(live){await SportSpotBackend.submitReport({type,message,contact})}
+      else{let reports=load('ss-reports',[]);reports.push({type,message,contact,createdAt:new Date().toISOString()});localStorage.setItem('ss-reports',JSON.stringify(reports))}
+      closeModal();toast(live?'Thank you. Your report was sent to the SportSpot team.':'Thank you. Your demo report was saved locally.');
+    }catch(err){toast(err.message||'Could not send your report. Please try again.','error');btn.disabled=false;btn.textContent='Submit report'}
+  };
+}
 async function openAccount(){
   if(!isLive()){
     showModal(`<div class="eyebrow dark">WELCOME TO SPORTSPOT</div><h2>Demo player profile</h2><p class="modal-sub">The live account system is not configured yet. Add your Supabase settings to enable secure sign-in.</p><label class="modal-label">DISPLAY NAME</label><input id="profile-name" value="${escapeHTML(localStorage.getItem('ss-name')||'')}" placeholder="Your name"><div class="notice">This local profile is only for preview. It is not a secure account.</div><button class="btn btn-primary block" id="save-profile">Save demo profile</button>`);
@@ -327,8 +404,8 @@ function renderNewPassword(){
     try{await SportSpotBackend.updatePassword(a);closeModal();toast('Password updated.')}catch(err){toast(err.message||'Could not update password.','error')}
   };
 }
-async function refreshLiveData(){if(!window.SportSpotBackend?.configured)return;courts=await SportSpotBackend.courts()||[];bookings=await SportSpotBackend.bookings()||[];}
-let _authBound=false;
+async function refreshLiveData(){if(!window.SportSpotBackend?.configured)return;const [c,b]=await Promise.all([SportSpotBackend.courts(),SportSpotBackend.bookings()]);publicCourts=c||[];if(currentPage==="home")courts=publicCourts;bookings=b||[]}
+let _authBound=false,_bootedOnce=false;
 async function updateAvatar(){
   const el=$('#account-open');if(!el||!isLive())return;
   try{
@@ -343,8 +420,10 @@ async function updateAvatar(){
 async function bootBackend(){
   if(!isLive())return;
   try{
+    const beforeSig=JSON.stringify(publicCourts);
     await refreshLiveData();
-    if($('#court-grid'))renderCourts();
+    if($('#court-grid')&&(JSON.stringify(publicCourts)!==beforeSig||!_bootedOnce))renderCourts();
+    _bootedOnce=true;
     updateAvatar();
     if(!_authBound){
       _authBound=true;
@@ -365,4 +444,4 @@ async function bootBackend(){
     const proof=$('.hero-proof');if(proof)proof.innerHTML='<span class="proof-icon">✓</span> Verified listings <span class="proof-dot">·</span> Owner-confirmed bookings <span class="proof-dot">·</span> No double-booking';
   }catch(e){courts=[];bookings=[];if($('#court-grid'))renderCourts();toast('Live backend connection failed: '+(e.message||'check configuration'),'error')}
 }
-$('#report-open').addEventListener('click',openReport);$('#account-open').addEventListener('click',openAccount);$('#mobile-menu').addEventListener('click',toggleMenu);$('#modal-close').addEventListener('click',closeModal);$('#modal-backdrop').addEventListener('click',e=>{if(e.target.id==='modal-backdrop')closeModal()});document.addEventListener('click',e=>{let p=e.target.closest('[data-page]');if(p){e.preventDefault();setPage(p.dataset.page)}});bindMain();renderCourts();bootBackend();
+$('#report-open').addEventListener('click',openReport);$('#account-open').addEventListener('click',openAccount);$('#mobile-menu').addEventListener('click',toggleMenu);$('#modal-close').addEventListener('click',closeModal);$('#modal-backdrop').addEventListener('click',e=>{if(e.target.id==='modal-backdrop')closeModal()});document.addEventListener('click',e=>{let p=e.target.closest('[data-page]');if(p){e.preventDefault();setPage(p.dataset.page)}});bindMain();if(isLive()){courts=[];$('#court-grid').innerHTML='<p class="muted" style="grid-column:1/-1;padding:30px 0">Loading courts…</p>';$('#result-count').textContent='Loading…'}else renderCourts();bootBackend();
